@@ -884,6 +884,156 @@ int apa_commit_ex(hio_t *hio,
 
 
 /**************************************************************/
+/* add to the slice the "__empty" partitions whose headers are left in the gaps
+ * between linked partitions; nothing is written on the HDD */
+static int
+apa_find_unlinked_empty(hio_t *hio,
+                        apa_slice_t *slice,
+                        u_int32_t *count)
+{
+    const u_int32_t SLICE_2_OFFS = 0x10000000; /* sectors */
+    const u_int32_t linked_count = slice->part_count;
+    u_int32_t end = 0; /* where the previous partition ends */
+    u_int32_t i, prev;
+
+    if (linked_count == 0)
+        return (RET_NOT_APA); /* not even __mbr could be read */
+
+    prev = get_u32(&slice->parts[linked_count - 1].header.start);
+    for (i = 0; i < linked_count; ++i) {
+        const u_int32_t start = get_u32(&slice->parts[i].header.start);
+        const u_int32_t next = get_u32(&slice->parts[(i + 1) % linked_count].header.start);
+        const ps2_partition_header_t *curr;
+        u_int32_t last_empty = prev;
+
+        while (end < start) { /* there is a gap */
+            ps2_partition_header_t part;
+            u_int32_t length, bytes;
+            int result = hio->read(hio, end + SLICE_2_OFFS * slice->slice_index, 2,
+                                   &part, &bytes);
+            if (result != RET_OK)
+                return (result);
+
+            length = get_u32(&part.length);
+            if (bytes != sizeof(part) ||
+                memcmp(part.magic, PS2_PARTITION_MAGIC, 4) != 0 ||
+                get_u32(&part.checksum) != apa_partition_checksum(&part) ||
+                strncmp(part.id, "__empty", PS2_PART_IDMAX) != 0 ||
+                get_u32(&part.start) != end ||
+                get_u16(&part.type) != 0 ||
+                get_u16(&part.flags) != 0 ||
+                length < (8 _MB) / 512 ||
+                (length & (length - 1)) != 0 || /* not a power of 2 */
+                end % length != 0 ||
+                length > start - end) {
+                fprintf(stderr, "%06lx00: no valid __empty partition in the gap up to %06lx00.\n",
+                        (unsigned long)(end >> 8), (unsigned long)(start >> 8));
+                return (RET_BAD_APA);
+            }
+
+            result = apa_part_add(slice, &part, 1, 0);
+            if (result != RET_OK)
+                return (result);
+            last_empty = end;
+            end += length;
+            ++(*count);
+        }
+
+        /* an interrupted relink leaves prev pointing to the last "__empty" */
+        curr = &slice->parts[i].header; /* adding partitions might have moved it */
+        if (start != end || get_u32(&curr->length) == 0 ||
+            get_u32(&curr->next) != next ||
+            (get_u32(&curr->prev) != prev && get_u32(&curr->prev) != last_empty))
+            return (RET_BAD_APA);
+
+        prev = start;
+        end = start + get_u32(&curr->length);
+    }
+    return (RET_OK);
+}
+
+
+/**************************************************************/
+/* NOTE: "__empty" partitions are written first, while nothing points to them;
+ * then the already linked ones, last to first, so that next is always the last
+ * link to change in a gap: following next works all the time and if interrupted
+ * the gap is still there to be found again */
+static int
+apa_write_relinked(hio_t *hio,
+                   const apa_slice_t *slice)
+{
+    const u_int32_t SLICE_2_OFFS = 0x10000000; /* sectors */
+    int result = RET_OK;
+    int linked;
+    u_int32_t i;
+
+    for (linked = 0; linked <= 1; ++linked)
+        for (i = slice->part_count; result == RET_OK && i > 0; --i) {
+            const apa_partition_t *part = slice->parts + i - 1;
+            if (part->modified && part->linked == linked) {
+                u_int32_t bytes;
+                result = hio->write(hio,
+                                    get_u32(&part->header.start) +
+                                        SLICE_2_OFFS * slice->slice_index,
+                                    2, &part->header, &bytes);
+                if (result == RET_OK && bytes != sizeof(ps2_partition_header_t))
+                    result = RET_ERR;
+            }
+        }
+    return (result);
+}
+
+
+/**************************************************************/
+int apa_relink_empty(const dict_t *config,
+                     const char *device,
+                     u_int32_t *count)
+{
+    /*@only@*/ hio_t *hio = NULL;
+    int result = hio_probe(config, device, &hio);
+    *count = 0;
+    if (result == RET_OK && hio != NULL) {
+        result = apa_relink_empty_ex(hio, count);
+        if (result == RET_OK) {
+            (void)hio->flush(hio);
+            result = hio->close(hio);
+        } else
+            (void)hio->close(hio); /* ignore close error in this case */
+        hio = NULL;
+    }
+    return (result);
+}
+
+
+/**************************************************************/
+int apa_relink_empty_ex(hio_t *hio,
+                        u_int32_t *count)
+{
+    /*@only@*/ apa_toc_t *toc = NULL;
+    int result = apa_toc_read_internal(hio, &toc, 1); /* raw, to keep "__empty" */
+    *count = 0;
+    if (result == RET_OK && toc != NULL) {
+        const int slices = toc->got_2nd_slice ? 2 : 1;
+        int i;
+        for (i = 0; result == RET_OK && i < slices; ++i) {
+            result = apa_find_unlinked_empty(hio, toc->slice + i, count);
+            if (result == RET_OK)
+                normalize_linked_list(toc->slice + i);
+        }
+
+        /* write only if both slices are fine */
+        if (result == RET_OK)
+            result = apa_check(toc);
+        for (i = 0; result == RET_OK && i < slices; ++i)
+            result = apa_write_relinked(hio, toc->slice + i);
+
+        apa_toc_free(toc), toc = NULL;
+    }
+    return (result);
+}
+
+
+/**************************************************************/
 #define ADD_PROBLEM(buff, size, problem, len) \
     if ((len) < (size)) {                     \
         memcpy(buff, problem, len);           \

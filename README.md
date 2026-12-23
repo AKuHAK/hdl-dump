@@ -145,6 +145,16 @@ Now `icon.sys` can be in any of 2 formats: Memory Card format or HDD format.
 
 `boot.kirx` size limit - 1,044,480 bytes
 
+### `relink_empty`
+
+    hdl_dump relink_empty /dev/sdb
+
+`hdl_dump` drops the free (`__empty`) partitions when it rewrites the partition table, so their space can be lost.
+This command finds them in the gaps and links them back. If any gap can't be filled exactly, nothing is written.
+That is usually the case after a game has been installed in one of the gaps.
+
+If the command is interrupted, run it again to complete the repair.
+
 ### Hiding Games
 
 You can hide games so that they are not visible in the HDD Browser by using the `-hide` switch with the `install`, `inject_cd`,

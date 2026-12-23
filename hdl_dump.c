@@ -124,6 +124,7 @@
 #endif
 #define CMD_MODIFY_HEADER "modify_header"
 #define CMD_DUMP_HEADER   "dump_header"
+#define CMD_RELINK_EMPTY  "relink_empty"
 
 /**************************************************************/
 static void
@@ -1332,6 +1333,18 @@ dump_header(const dict_t *config,
 
 /**************************************************************/
 static int
+relink_empty(const dict_t *config,
+             const char *device)
+{
+    u_int32_t count = 0;
+    int result = apa_relink_empty(config, device, &count);
+    if (result == RET_OK)
+        fprintf(stdout, "%lu __empty partitions relinked.\n", (unsigned long)count);
+    return (result);
+}
+
+/**************************************************************/
+static int
 copy_hdd(const dict_t *config,
          const char *src_device_name,
          const char *dest_device_name,
@@ -1677,6 +1690,13 @@ show_usage_and_exit(const char *app_path,
              "and if more, name HEADER_X, where X is file position in header.",
              "hdd2: PP.POPS-00001",
              "192.168.0.10 PP.HDL.Battlefield", 0},
+            {CMD_RELINK_EMPTY, "device",
+             "link back free (__empty) partitions missing from the partition table",
+             "Looks for __empty partitions in the gaps between the other partitions.\n"
+             "Nothing is written if there are no gaps or if any of them can not be\n"
+             "filled exactly, which is usual after a game has been installed in a gap.\n"
+             "If interrupted, run it again to complete the repair.",
+             "hdd1:", "192.168.0.10", 1},
             {NULL, NULL,
              NULL, NULL,
              NULL, NULL, 0}};
@@ -2308,6 +2328,10 @@ int main(int argc, char *argv[])
             if (argc != 4)
                 show_usage_and_exit(argv[0], CMD_DUMP_HEADER);
             handle_result_and_exit(dump_header(config, argv[2], argv[3]), argv[2], argv[3]);
+        } else if (caseless_compare(command_name, CMD_RELINK_EMPTY)) {
+            if (argc != 3)
+                show_usage_and_exit(argv[0], CMD_RELINK_EMPTY);
+            handle_result_and_exit(relink_empty(config, argv[2]), argv[2], NULL);
         }
 #if defined(INCLUDE_COPY_HDD_CMD)
         else if (caseless_compare(command_name, CMD_COPY_HDD)) {

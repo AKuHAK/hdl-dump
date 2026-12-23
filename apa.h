@@ -132,6 +132,15 @@ int apa_commit(const dict_t *config,
 int apa_commit_ex(hio_t *hio,
                   const apa_toc_t *toc);
 
+/* link back the "__empty" partitions whose headers are still in the gaps;
+ * nothing is written unless all the gaps can be filled exactly */
+int apa_relink_empty(const dict_t *config,
+                     const char *device,
+                     /*@out@*/ u_int32_t *count);
+
+int apa_relink_empty_ex(hio_t *hio,
+                        /*@out@*/ u_int32_t *count);
+
 int apa_diag(const dict_t *config,
              const char *device,
              /*@out@*/ char *buffer,
