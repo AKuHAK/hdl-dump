@@ -707,9 +707,9 @@ int hdd_inject_header(hio_t *hio,
         if (kirx != NULL)
             osal_free(kirx);
     }
+    /* NOTE: the APA header is written back as it was read; do not commit toc
+     * here, since it has no "__empty" partitions and would unlink them */
     result = hio->write(hio, sector, (4 _MB + 24576) / 512, buffer_4m, &dummy);
-    if (result == RET_OK)
-        result = apa_commit_ex(hio, toc);
     if (buffer_4m != NULL)
         osal_free(buffer_4m);
 
