@@ -349,6 +349,9 @@ show_dm_toc(const dict_t *config, const apa_toc_t *toc, const char *device_name)
         }
 
         if (!formatted) {
+            /* the PS2 kernel reserves only 4 KiB (8 sectors) in each sub-partition of __linux.N */
+            const u_int32_t sub_reserved = !strncmp(part->id, "__linux.", 8) ? 8 : 2048;
+
             strcpy(pconcise->flags, "rw");
 
             ptable->num_sectors = part->length - 8192;
@@ -359,8 +362,8 @@ show_dm_toc(const dict_t *config, const apa_toc_t *toc, const char *device_name)
             for (j = 0; j < part->nsub; j++) {
                 ptable++;
                 ptable->logical_start_sector = offset;
-                ptable->num_sectors = part->subs[j].length - 2048;
-                ptable->target_args = part->subs[j].start + 2048;
+                ptable->num_sectors = part->subs[j].length - sub_reserved;
+                ptable->target_args = part->subs[j].start + sub_reserved;
                 strcpy(ptable->target_type, "linear");
                 offset += ptable->num_sectors;
             }
